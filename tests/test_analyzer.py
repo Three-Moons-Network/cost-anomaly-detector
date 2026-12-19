@@ -10,6 +10,7 @@ import json
 from unittest.mock import MagicMock, patch
 
 import pytest
+from botocore.exceptions import ClientError
 
 from src.analyzer import (
     CostData,
@@ -18,7 +19,6 @@ from src.analyzer import (
     fetch_daily_costs,
     lambda_handler,
 )
-
 
 # ---------------------------------------------------------------------------
 # CostData and helpers
@@ -86,8 +86,11 @@ class TestFetchDailyCosts:
     @patch("src.analyzer.ce_client")
     def test_fetch_api_error_raises(self, mock_ce):
         """API error propagates."""
-        mock_ce.get_cost_and_usage.side_effect = Exception("API error")
-        with pytest.raises(Exception):
+        mock_ce.get_cost_and_usage.side_effect = ClientError(
+            {"Error": {"Code": "ThrottlingException", "Message": "API error"}},
+            "GetCostAndUsage",
+        )
+        with pytest.raises(ClientError, match="API error"):
             fetch_daily_costs()
 
 

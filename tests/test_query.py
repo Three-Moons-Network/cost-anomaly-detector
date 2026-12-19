@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 from unittest.mock import patch
 
-
 from src.query import lambda_handler
 
 

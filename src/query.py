@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import os
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import boto3
@@ -39,7 +39,7 @@ def get_cost_snapshots(days: int = 30) -> list[dict[str, Any]]:
     try:
         snapshots = []
         # Query snapshots from the past N days
-        today = datetime.utcnow()
+        today = datetime.now(UTC)
         for i in range(days):
             date_str = (today - timedelta(days=i)).strftime("%Y-%m-%d")
             response = table.query(
@@ -56,8 +56,8 @@ def get_cost_snapshots(days: int = 30) -> list[dict[str, Any]]:
                     }
                 )
         return sorted(snapshots, key=lambda x: x["date"])
-    except Exception as exc:
-        logger.error(f"Failed to query snapshots: {exc}")
+    except Exception:
+        logger.exception("Failed to query snapshots")
         return []
 
 
@@ -65,7 +65,7 @@ def get_baseline_metrics(days: int = 30) -> dict[str, Any]:
     """Retrieve baseline metrics for the specified period."""
     try:
         baselines = []
-        today = datetime.utcnow()
+        today = datetime.now(UTC)
         for i in range(days):
             date_str = (today - timedelta(days=i)).strftime("%Y-%m-%d")
             response = table.query(
@@ -85,8 +85,8 @@ def get_baseline_metrics(days: int = 30) -> dict[str, Any]:
             "period_days": len(baselines),
             "data": sorted(baselines, key=lambda x: x["date"]),
         }
-    except Exception as exc:
-        logger.error(f"Failed to query baselines: {exc}")
+    except Exception:
+        logger.exception("Failed to query baselines")
         return {}
 
 
@@ -147,7 +147,7 @@ def lambda_handler(event: dict, context: Any) -> dict:
             "snapshots": snapshots,
             "baselines": baselines,
             "trend": trend,
-            "generated_at": datetime.utcnow().isoformat(),
+            "generated_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
         }
 
         return {
