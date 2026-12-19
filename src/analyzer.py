@@ -17,7 +17,7 @@ import logging
 import os
 import time
 from dataclasses import asdict, dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import anthropic
@@ -82,8 +82,8 @@ def fetch_daily_costs(days_back: int = 1) -> CostData:
     Fetch daily cost data from Cost Explorer API, aggregated by service.
     Returns data for the most recent N days.
     """
-    end_date = (datetime.utcnow() - timedelta(days=1)).strftime("%Y-%m-%d")
-    start_date = (datetime.utcnow() - timedelta(days=days_back + 1)).strftime(
+    end_date = (datetime.now(UTC) - timedelta(days=1)).strftime("%Y-%m-%d")
+    start_date = (datetime.now(UTC) - timedelta(days=days_back + 1)).strftime(
         "%Y-%m-%d"
     )
 
@@ -157,7 +157,7 @@ def get_historical_costs(days: int = 30) -> list[float]:
         response = table.query(
             KeyConditionExpression="pk = :pk",
             ExpressionAttributeValues={
-                ":pk": f"snapshot#{(datetime.utcnow() - timedelta(days=days)).strftime('%Y-%m-%d')}"
+                ":pk": f"snapshot#{(datetime.now(UTC) - timedelta(days=days)).strftime('%Y-%m-%d')}"
             },
         )
 
@@ -169,10 +169,8 @@ def get_historical_costs(days: int = 30) -> list[float]:
             if "total_cost" in item
         ]
         return sorted(costs) if costs else [0.0]
-    except Exception as exc:
-        logger.warning(
-            f"Failed to retrieve historical costs: {exc}. Using empty baseline."
-        )
+    except Exception:
+        logger.exception("Failed to retrieve historical costs. Using empty baseline.")
         return []
 
 
@@ -205,8 +203,8 @@ def store_baseline(date: str, baseline: dict[str, float]) -> None:
                 "timestamp": int(time.time()),
             }
         )
-    except Exception as exc:
-        logger.error(f"Failed to store baseline: {exc}")
+    except Exception:
+        logger.exception("Failed to store baseline")
 
 
 # ---------------------------------------------------------------------------
@@ -297,8 +295,8 @@ Three Moons Network
         logger.info(
             f"Sent alert for {analysis.analysis_date} (variance: {analysis.variance_pct:.1f}%)"
         )
-    except Exception as exc:
-        logger.error(f"Failed to send alert: {exc}")
+    except Exception:
+        logger.exception("Failed to send alert")
 
 
 # ---------------------------------------------------------------------------
