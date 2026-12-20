@@ -18,6 +18,7 @@ import os
 import time
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 import anthropic
@@ -128,6 +129,11 @@ def fetch_daily_costs(days_back: int = 1) -> CostData:
 # ---------------------------------------------------------------------------
 
 
+def to_decimal(value: float) -> Decimal:
+    """Convert for DynamoDB, which rejects Python floats."""
+    return Decimal(str(value))
+
+
 def store_cost_snapshot(cost_data: CostData) -> None:
     """Store daily cost snapshot in DynamoDB for trend analysis."""
     try:
@@ -136,8 +142,11 @@ def store_cost_snapshot(cost_data: CostData) -> None:
                 "pk": f"snapshot#{cost_data.date}",
                 "sk": f"ts#{cost_data.timestamp}",
                 "date": cost_data.date,
-                "total_cost": cost_data.total_cost,
-                "by_service": cost_data.by_service,
+                "total_cost": to_decimal(cost_data.total_cost),
+                "by_service": {
+                    service: to_decimal(cost)
+                    for service, cost in cost_data.by_service.items()
+                },
                 "timestamp": cost_data.timestamp,
                 "ttl": int(time.time()) + (90 * 86400),  # 90 day retention
             }
@@ -196,9 +205,9 @@ def store_baseline(date: str, baseline: dict[str, float]) -> None:
                 "pk": f"baseline#{date}",
                 "sk": "metrics",
                 "date": date,
-                "average": baseline["average"],
-                "min": baseline.get("min", 0.0),
-                "max": baseline.get("max", 0.0),
+                "average": to_decimal(baseline["average"]),
+                "min": to_decimal(baseline.get("min", 0.0)),
+                "max": to_decimal(baseline.get("max", 0.0)),
                 "count": baseline.get("count", 0),
                 "timestamp": int(time.time()),
             }

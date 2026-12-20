@@ -50,9 +50,13 @@ def get_cost_snapshots(days: int = 30) -> list[dict[str, Any]]:
                 snapshots.append(
                     {
                         "date": item.get("date"),
-                        "total_cost": item.get("total_cost", 0.0),
-                        "by_service": item.get("by_service", {}),
-                        "timestamp": item.get("timestamp"),
+                        # DynamoDB returns Decimal, which json.dumps rejects
+                        "total_cost": float(item.get("total_cost", 0)),
+                        "by_service": {
+                            service: float(cost)
+                            for service, cost in item.get("by_service", {}).items()
+                        },
+                        "timestamp": int(item.get("timestamp", 0)),
                     }
                 )
         return sorted(snapshots, key=lambda x: x["date"])
@@ -76,9 +80,9 @@ def get_baseline_metrics(days: int = 30) -> dict[str, Any]:
                 baselines.append(
                     {
                         "date": item.get("date"),
-                        "average": item.get("average", 0.0),
-                        "min": item.get("min", 0.0),
-                        "max": item.get("max", 0.0),
+                        "average": float(item.get("average", 0)),
+                        "min": float(item.get("min", 0)),
+                        "max": float(item.get("max", 0)),
                     }
                 )
         return {
