@@ -54,7 +54,9 @@ Built as a reference implementation by [Three Moons Network](https://threemoonsn
 **Automated cost monitoring:**
 - EventBridge triggers the analyzer Lambda daily at 8 AM UTC
 - Fetches daily AWS costs from Cost Explorer API, broken down by service
-- Compares against a 30-day rolling average baseline
+- Covers the day before yesterday, because Cost Explorer can take about a day to receive all costs
+- Compares against the average of the 30 days before that day
+- Starts alerting once 7 days of history exist (`min_baseline_days` in Terraform)
 - Calculates variance percentage and detects anomalies (configurable threshold, default 20%)
 - Uses Claude (Anthropic API) to generate natural-language analysis: "What caused this spike? Which services are the biggest spenders? What should we optimize?"
 - Stores daily snapshots and baseline metrics in DynamoDB
@@ -182,6 +184,7 @@ anthropic_api_key    = "sk-ant-..."       # Your Anthropic API key
 alert_email          = "alerts@example.com"  # Email for cost anomalies
 anomaly_threshold_pct = 20                # Variance % to trigger alert
 baseline_days        = 30                 # Rolling window for baseline
+min_baseline_days    = 7                  # Days of history needed before alerting
 lambda_memory        = 256                # MB
 lambda_timeout       = 60                 # seconds
 log_retention_days   = 30                 # CloudWatch retention

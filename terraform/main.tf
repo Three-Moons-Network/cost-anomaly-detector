@@ -94,6 +94,12 @@ variable "baseline_days" {
   default     = 30
 }
 
+variable "min_baseline_days" {
+  description = "Days of history needed before alerts are sent"
+  type        = number
+  default     = 7
+}
+
 variable "alert_email" {
   description = "Email address for cost anomaly alerts"
   type        = string
@@ -355,6 +361,7 @@ resource "aws_lambda_function" "analyzer" {
       ANTHROPIC_API_KEY     = var.anthropic_api_key
       ANOMALY_THRESHOLD_PCT = tostring(var.anomaly_threshold_pct)
       BASELINE_DAYS         = tostring(var.baseline_days)
+      MIN_BASELINE_DAYS     = tostring(var.min_baseline_days)
       LOG_LEVEL             = var.environment == "prod" ? "WARNING" : "INFO"
     }
   }
