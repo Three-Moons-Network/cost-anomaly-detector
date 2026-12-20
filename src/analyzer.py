@@ -17,7 +17,7 @@ import logging
 import os
 import time
 from dataclasses import asdict, dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -36,6 +36,8 @@ DYNAMODB_TABLE = os.environ.get("DYNAMODB_TABLE", "cost-anomaly-detector")
 SNS_TOPIC_ARN = os.environ.get("SNS_TOPIC_ARN", "")
 ANOMALY_THRESHOLD_PCT = float(os.environ.get("ANOMALY_THRESHOLD_PCT", "20"))
 BASELINE_DAYS = int(os.environ.get("BASELINE_DAYS", "30"))
+# Do not alert until the baseline covers a full week, so weekends are included
+MIN_BASELINE_DAYS = int(os.environ.get("MIN_BASELINE_DAYS", "7"))
 
 # AWS clients
 ce_client = boto3.client("ce")
@@ -67,6 +69,7 @@ class AnalysisResult:
     analysis_date: str
     current_total: float
     baseline_avg: float
+    baseline_days: int
     variance_pct: float
     is_anomaly: bool
     analysis_text: str
@@ -81,12 +84,15 @@ class AnalysisResult:
 def fetch_daily_costs(days_back: int = 1) -> CostData:
     """
     Fetch daily cost data from Cost Explorer API, aggregated by service.
-    Returns data for the most recent N days.
+
+    Covers the N days ending the day before yesterday. Yesterday is left out because
+    Cost Explorer can take about a day to receive all of its costs.
     """
-    end_date = (datetime.now(UTC) - timedelta(days=1)).strftime("%Y-%m-%d")
-    start_date = (datetime.now(UTC) - timedelta(days=days_back + 1)).strftime(
-        "%Y-%m-%d"
-    )
+    # Cost Explorer does not include the End date, so the last day covered is one earlier
+    end = datetime.now(UTC).date() - timedelta(days=1)
+    last_day = end - timedelta(days=1)
+    start_date = (end - timedelta(days=days_back)).isoformat()
+    end_date = end.isoformat()
 
     try:
         response = ce_client.get_cost_and_usage(
@@ -112,9 +118,8 @@ def fetch_daily_costs(days_back: int = 1) -> CostData:
             by_service[service_name] = by_service.get(service_name, 0) + cost
             total_cost += cost
 
-    # Return data for the end of the range (latest day)
     return CostData(
-        date=end_date,
+        date=last_day.isoformat(),
         total_cost=total_cost,
         by_service={
             k: v
@@ -159,35 +164,35 @@ def store_cost_snapshot(cost_data: CostData) -> None:
         raise
 
 
-def get_historical_costs(days: int = 30) -> list[float]:
-    """Retrieve historical daily costs for baseline calculation."""
-    try:
-        # Query for all snapshots from the last N days
-        response = table.query(
-            KeyConditionExpression="pk = :pk",
-            ExpressionAttributeValues={
-                ":pk": f"snapshot#{(datetime.now(UTC) - timedelta(days=days)).strftime('%Y-%m-%d')}"
-            },
-        )
+def get_historical_costs(before: str, days: int = 30) -> list[float]:
+    """
+    Retrieve one cost per day for the N days before a date (YYYY-MM-DD).
 
-        # In production, this would scan/query more smartly; for MVP, we fetch snapshots directly
-        # This is a simplified approach — in real usage, you'd store rolling-window baseline
-        costs = [
-            float(item["total_cost"])
-            for item in response.get("Items", [])
-            if "total_cost" in item
-        ]
-        return sorted(costs) if costs else [0.0]
+    Days without a snapshot are skipped. The date itself is left out, so a spike is
+    not averaged into the baseline it is compared with.
+    """
+    try:
+        costs = []
+        for days_ago in range(1, days + 1):
+            day = date.fromisoformat(before) - timedelta(days=days_ago)
+            response = table.query(
+                KeyConditionExpression="pk = :pk",
+                ExpressionAttributeValues={":pk": f"snapshot#{day.isoformat()}"},
+                ScanIndexForward=False,  # newest first: a re-run replaces earlier data
+                Limit=1,
+            )
+            costs.extend(float(item["total_cost"]) for item in response["Items"])
+        return costs
     except Exception:
         logger.exception("Failed to retrieve historical costs. Using empty baseline.")
         return []
 
 
-def calculate_baseline(days: int = 30) -> dict[str, float]:
-    """Calculate rolling 30-day average cost baseline."""
-    historical = get_historical_costs(days)
+def calculate_baseline(before: str, days: int = 30) -> dict[str, float]:
+    """Calculate the average daily cost for up to N days before a date."""
+    historical = get_historical_costs(before, days)
     if not historical:
-        return {"average": 0.0, "min": 0.0, "max": 0.0}
+        return {"average": 0.0, "min": 0.0, "max": 0.0, "count": 0}
 
     return {
         "average": sum(historical) / len(historical),
@@ -197,14 +202,14 @@ def calculate_baseline(days: int = 30) -> dict[str, float]:
     }
 
 
-def store_baseline(date: str, baseline: dict[str, float]) -> None:
+def store_baseline(day: str, baseline: dict[str, float]) -> None:
     """Store baseline metrics in DynamoDB."""
     try:
         table.put_item(
             Item={
-                "pk": f"baseline#{date}",
+                "pk": f"baseline#{day}",
                 "sk": "metrics",
-                "date": date,
+                "date": day,
                 "average": to_decimal(baseline["average"]),
                 "min": to_decimal(baseline.get("min", 0.0)),
                 "max": to_decimal(baseline.get("max", 0.0)),
@@ -245,7 +250,7 @@ def analyze_with_claude(
     user_message = f"""
 Cost Data for {cost_data.date}:
 - Total cost: ${cost_data.total_cost:.2f}
-- Baseline (30-day avg): ${baseline.get("average", 0.0):.2f}
+- Baseline ({baseline.get("count", 0)}-day avg): ${baseline.get("average", 0.0):.2f}
 - Variance: {variance_pct:.1f}%
 
 Top Services:
@@ -285,7 +290,7 @@ Cost Anomaly Detected!
 
 Date: {analysis.analysis_date}
 Current Total Cost: ${analysis.current_total:.2f}
-Baseline (30-day avg): ${analysis.baseline_avg:.2f}
+Baseline ({analysis.baseline_days}-day avg): ${analysis.baseline_avg:.2f}
 Variance: {analysis.variance_pct:.1f}%
 
 Analysis:
@@ -333,20 +338,22 @@ def lambda_handler(event: dict, context: Any) -> dict:
         store_cost_snapshot(cost_data)
 
         # Calculate baseline and check for anomaly
-        baseline = calculate_baseline(days=BASELINE_DAYS)
+        baseline = calculate_baseline(before=cost_data.date, days=BASELINE_DAYS)
         store_baseline(cost_data.date, baseline)
 
         baseline_avg = baseline.get("average", 0.0)
+        baseline_days = int(baseline.get("count", 0))
         variance_pct = (
             ((cost_data.total_cost - baseline_avg) / baseline_avg * 100)
             if baseline_avg > 0
             else 0
         )
 
-        is_anomaly = variance_pct > ANOMALY_THRESHOLD_PCT
+        has_enough_history = baseline_days >= min(MIN_BASELINE_DAYS, BASELINE_DAYS)
+        is_anomaly = has_enough_history and variance_pct > ANOMALY_THRESHOLD_PCT
 
         logger.info(
-            f"Analysis: baseline=${baseline_avg:.2f}, current=${cost_data.total_cost:.2f}, "
+            f"Analysis: baseline=${baseline_avg:.2f} ({baseline_days} days), current=${cost_data.total_cost:.2f}, "
             f"variance={variance_pct:.1f}%, anomaly={is_anomaly}"
         )
 
@@ -357,6 +364,7 @@ def lambda_handler(event: dict, context: Any) -> dict:
             analysis_date=cost_data.date,
             current_total=cost_data.total_cost,
             baseline_avg=baseline_avg,
+            baseline_days=baseline_days,
             variance_pct=variance_pct,
             is_anomaly=is_anomaly,
             analysis_text=analysis_text,

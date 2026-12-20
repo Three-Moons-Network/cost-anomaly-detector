@@ -6,6 +6,7 @@ anthropic_api_key    = "sk-ant-..."
 anthropic_model      = "claude-sonnet-4-20250514"
 anomaly_threshold_pct = 20
 baseline_days         = 30
+min_baseline_days     = 7
 alert_email           = "alerts@example.com"
 lambda_memory         = 256
 lambda_timeout        = 60

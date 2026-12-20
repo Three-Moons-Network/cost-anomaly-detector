@@ -104,7 +104,7 @@ class TestCalculateBaseline:
     def test_baseline_with_data(self, mock_hist):
         """Baseline calculation with historical data."""
         mock_hist.return_value = [800.0, 900.0, 1000.0, 1100.0, 1200.0]
-        baseline = calculate_baseline(days=30)
+        baseline = calculate_baseline(before="2026-04-01", days=30)
         assert baseline["average"] == 1000.0
         assert baseline["min"] == 800.0
         assert baseline["max"] == 1200.0
@@ -113,8 +113,9 @@ class TestCalculateBaseline:
     def test_baseline_empty_history(self, mock_hist):
         """Baseline with no historical data."""
         mock_hist.return_value = []
-        baseline = calculate_baseline()
+        baseline = calculate_baseline(before="2026-04-01")
         assert baseline["average"] == 0.0
+        assert baseline["count"] == 0
 
 
 # ---------------------------------------------------------------------------
